@@ -65,6 +65,10 @@
     <button id="exportBtn">Export CSV</button>
   </footer>
   <div id="flash"></div>
+  <!-- Hidden iOS switch: toggling it makes iPhones (iOS 18+) give a haptic tick. See haptic(). -->
+  <label id="hapticLabel" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0">
+    <input type="checkbox" switch tabindex="-1">
+  </label>
 
   <dialog id="history">
     <div class="wrap">
@@ -103,8 +107,17 @@ const localDate = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() 
 const fmtTime = iso => new Date(iso).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
 const fmtDay = iso => new Date(iso).toLocaleDateString([], { weekday:'short', month:'short', day:'numeric' });
 
+// ---------- haptics ----------
+// Android/Chrome support navigator.vibrate. iPhone Safari doesn't, but flipping a
+// native <input switch> produces a system haptic tick (iOS 18+). Must run inside the tap handler.
+function haptic() {
+  if (navigator.vibrate && navigator.vibrate(40)) return;
+  $('hapticLabel').click();
+}
+
 // ---------- recording ----------
 function record(n) {
+  haptic();
   const now = new Date();
   const e = {
     id: now.getTime().toString(36) + Math.random().toString(36).slice(2, 6),
