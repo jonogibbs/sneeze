@@ -33,8 +33,18 @@
   #status.ok { color:#81c784; }
   footer { display:flex; gap:12px; padding:0 16px 14px; }
   footer button { flex:1; padding:14px; border:0; border-radius:14px; background:var(--panel); color:var(--fg); font-size:17px; }
-  #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .3s; }
-  #flash.on { opacity:.35; transition:none; }
+  #undoBtn { display:block; margin:-4px auto 6px; padding:8px 22px; border:1px solid #6cb4ff; border-radius:20px;
+    background:none; color:#6cb4ff; font-size:16px; }
+  #undoBtn[hidden] { display:block; visibility:hidden; } /* keep its space so the grid doesn't jump */
+  /* Big confirmation of the number just pressed */
+  #confirm { position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    pointer-events:none; opacity:0; color:#fff; }
+  #confirm .big { font-size:min(55vh, 80vw); font-weight:800; line-height:1; text-shadow:0 6px 30px rgba(0,0,0,.35); }
+  #confirm .label { font-size:28px; font-weight:600; margin-top:8px; }
+  #confirm.show { animation:confirm 1.1s ease-out forwards; }
+  #confirm.show .big { animation:pop 1.1s ease-out forwards; }
+  @keyframes confirm { 0% { opacity:0; } 10% { opacity:1; } 70% { opacity:1; } 100% { opacity:0; } }
+  @keyframes pop { 0% { transform:scale(.5); } 18% { transform:scale(1.12); } 32% { transform:scale(1); } 100% { transform:scale(1); } }
   dialog { width:100%; max-width:none; height:100%; max-height:none; margin:0; border:0; padding:0;
     background:var(--bg); color:var(--fg); }
   dialog .wrap { display:flex; flex-direction:column; height:100%;
@@ -60,11 +70,12 @@
     <button class="num" data-n="4">4</button>
   </main>
   <div id="status">Tap the number of sneezes.</div>
+  <button id="undoBtn" hidden>Undo</button>
   <footer>
     <button id="historyBtn">History</button>
     <button id="exportBtn">Export CSV</button>
   </footer>
-  <div id="flash"></div>
+  <div id="confirm"><div class="big"></div><div class="label"></div></div>
   <!-- Hidden iOS switch: toggling it makes iPhones (iOS 18+) give a haptic tick. See haptic(). -->
   <label id="hapticLabel" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0">
     <input type="checkbox" switch tabindex="-1">
@@ -126,10 +137,36 @@ function record(n) {
   };
   const es = load(); es.push(e); save(es);
   lastId = e.id;
-  const f = $('flash'); f.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
+  showConfirm(n);
   setStatus(`Saved ${n} at ${fmtTime(e.time)} — getting location…`);
+  showUndo();
   render();
   locate(e.id);
+}
+
+function showConfirm(n) {
+  const c = $('confirm');
+  c.style.background = COLORS[n] + 'e6'; // button color, slightly see-through
+  c.querySelector('.big').textContent = n;
+  c.querySelector('.label').textContent = `${n} sneeze${n === 1 ? '' : 's'}`;
+  c.classList.remove('show'); void c.offsetWidth; c.classList.add('show'); // restart animation on rapid taps
+}
+
+// Undo button stays up for 8 seconds after a tap
+let undoTimer;
+function showUndo() {
+  $('undoBtn').hidden = false;
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => { $('undoBtn').hidden = true; }, 8000);
+}
+function undoLast() {
+  const e = load().find(x => x.id === lastId);
+  $('undoBtn').hidden = true;
+  if (!e) return;
+  save(load().filter(x => x.id !== e.id));
+  lastId = null; // so a late location result doesn't overwrite the message
+  setStatus(`Removed the ${e.count} from ${fmtTime(e.time)}.`);
+  render();
 }
 
 function locate(id) {
@@ -253,6 +290,7 @@ async function exportCSV() {
 // ---------- wiring ----------
 document.querySelectorAll('.num').forEach(b => b.addEventListener('click', () => record(+b.dataset.n)));
 $('exportBtn').onclick = exportCSV;
+$('undoBtn').onclick = undoLast;
 $('historyBtn').onclick = () => { $('history').showModal(); renderHistory(); };
 $('closeBtn').onclick = () => $('history').close();
 $('clearBtn').onclick = () => {
