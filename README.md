@@ -21,7 +21,8 @@ Note: data on the home-screen app is stored separately from data in the Safari t
 ## Data
 
 - Data lives only on the phone. **Deleting the home-screen icon deletes the data**, so export regularly.
-- CSV columns: `person, count, local_time, utc_time, tz_offset_min, latitude, longitude, accuracy_m, location_error`.
+- CSV columns: `person, count, local_time, utc_time, tz_offset_min, latitude, longitude, accuracy_m, place, neighbourhood, city, location_error`.
+- Place names come from OpenStreetMap (Nominatim), so coordinates are sent to their servers. Taps made offline get named once the app is next opened with a connection.
 - Mis-tap? Open History and tap ✕ to delete the entry.
 
 ## Local testing
