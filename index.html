@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sneezes">
+<meta name="theme-color" content="#1e1e24">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Sneeze Tracker</title>
+<style>
+  :root { --bg:#1e1e24; --fg:#f2f2f5; --muted:#9a9aa5; --panel:#2a2a33; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:16px -apple-system, system-ui, sans-serif; touch-action:manipulation;
+    -webkit-user-select:none; user-select:none; }
+  body { display:flex; flex-direction:column; height:100dvh;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:12px 16px 4px; }
+  header h1 { font-size:20px; margin:0; }
+  .link { background:none; border:0; color:#6cb4ff; font-size:16px; padding:6px 0; }
+  #today { padding:0 16px; color:var(--muted); font-size:14px; }
+  #grid { flex:1; display:grid; grid-template-columns:1fr 1fr; gap:14px; padding:14px 16px; }
+  .num { border:0; border-radius:22px; font-size:72px; font-weight:700; color:#fff;
+    box-shadow:0 4px 0 rgba(0,0,0,.35); transition:transform .06s, filter .06s; }
+  .num:active { transform:translateY(3px); box-shadow:0 1px 0 rgba(0,0,0,.35); filter:brightness(1.15); }
+  .num[data-n="1"] { background:#43a047; } .num[data-n="2"] { background:#f9a825; }
+  .num[data-n="3"] { background:#ef6c00; } .num[data-n="4"] { background:#d32f2f; }
+  #status { min-height:44px; padding:6px 16px; text-align:center; color:var(--muted); font-size:15px; }
+  #status.ok { color:#81c784; }
+  footer { display:flex; gap:12px; padding:0 16px 14px; }
+  footer button { flex:1; padding:14px; border:0; border-radius:14px; background:var(--panel); color:var(--fg); font-size:17px; }
+  #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .3s; }
+  #flash.on { opacity:.35; transition:none; }
+  dialog { width:100%; max-width:none; height:100%; max-height:none; margin:0; border:0; padding:0;
+    background:var(--bg); color:var(--fg); }
+  dialog .wrap { display:flex; flex-direction:column; height:100%;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  dialog ul { list-style:none; margin:0; padding:0 16px; overflow-y:auto; flex:1; -webkit-overflow-scrolling:touch; }
+  dialog li { display:flex; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--panel); }
+  dialog li .n { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; font-weight:700; color:#fff; }
+  dialog li .meta { flex:1; font-size:15px; } dialog li .meta small { color:var(--muted); display:block; }
+  dialog li .del { background:none; border:0; color:#ef5350; font-size:22px; padding:4px 8px; }
+  .danger { color:#ef5350 !important; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>Sneezes</h1>
+    <button class="link" id="nameBtn"></button>
+  </header>
+  <div id="today"></div>
+  <main id="grid">
+    <button class="num" data-n="1">1</button>
+    <button class="num" data-n="2">2</button>
+    <button class="num" data-n="3">3</button>
+    <button class="num" data-n="4">4</button>
+  </main>
+  <div id="status">Tap the number of sneezes.</div>
+  <footer>
+    <button id="historyBtn">History</button>
+    <button id="exportBtn">Export CSV</button>
+  </footer>
+  <div id="flash"></div>
+
+  <dialog id="history">
+    <div class="wrap">
+      <header>
+        <button class="link danger" id="clearBtn">Clear all</button>
+        <h1>History</h1>
+        <button class="link" id="closeBtn">Done</button>
+      </header>
+      <div id="histSummary" style="padding:0 16px 8px;color:var(--muted);font-size:14px"></div>
+      <ul id="histList"></ul>
+    </div>
+  </dialog>
+
+<script>
+const KEY = 'sneezes.v1', NAME_KEY = 'sneezes.name';
+const COLORS = { 1:'#43a047', 2:'#f9a825', 3:'#ef6c00', 4:'#d32f2f' };
+const $ = id => document.getElementById(id);
+let lastId = null;
+
+// ---------- storage ----------
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } };
+const save = es => localStorage.setItem(KEY, JSON.stringify(es));
+const getName = () => localStorage.getItem(NAME_KEY) || '';
+function updateEntry(id, patch) {
+  const es = load(); const e = es.find(x => x.id === id);
+  if (e) { Object.assign(e, patch); save(es); }
+  render();
+}
+// Ask the browser not to evict our data (home-screen apps are usually exempt anyway).
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
+// ---------- time helpers ----------
+// local wall-clock time of an entry as "YYYY-MM-DD HH:MM:SS", using the offset recorded at tap time
+const localStamp = e => new Date(Date.parse(e.time) + e.tz * 60000).toISOString().slice(0, 19).replace('T', ' ');
+const localDate = d => { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 10); };
+const fmtTime = iso => new Date(iso).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
+const fmtDay = iso => new Date(iso).toLocaleDateString([], { weekday:'short', month:'short', day:'numeric' });
+
+// ---------- recording ----------
+function record(n) {
+  const now = new Date();
+  const e = {
+    id: now.getTime().toString(36) + Math.random().toString(36).slice(2, 6),
+    count: n, time: now.toISOString(), tz: -now.getTimezoneOffset(), person: getName(),
+    lat: null, lon: null, acc: null, locErr: null,
+  };
+  const es = load(); es.push(e); save(es);
+  lastId = e.id;
+  const f = $('flash'); f.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
+  setStatus(`Saved ${n} at ${fmtTime(e.time)} — getting location…`);
+  render();
+  locate(e.id);
+}
+
+function locate(id) {
+  const done = msg => { if (id === lastId) setStatus(msg.text, msg.ok); };
+  if (!('geolocation' in navigator)) {
+    updateEntry(id, { locErr: 'unsupported' });
+    return done({ text: 'Saved (location not available).' });
+  }
+  navigator.geolocation.getCurrentPosition(p => {
+    const acc = Math.round(p.coords.accuracy);
+    updateEntry(id, { lat: +p.coords.latitude.toFixed(6), lon: +p.coords.longitude.toFixed(6), acc });
+    const e = load().find(x => x.id === id);
+    done({ text: `Saved ${e ? e.count : ''} at ${e ? fmtTime(e.time) : ''} 📍 ±${acc} m`, ok: true });
+  }, err => {
+    const why = { 1: 'permission denied', 2: 'position unavailable', 3: 'timed out' }[err.code] || err.message;
+    updateEntry(id, { locErr: why });
+    done({ text: `Saved, but no location (${why}).` });
+  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
+}
+
+function setStatus(text, ok) { const s = $('status'); s.textContent = text; s.classList.toggle('ok', !!ok); }
+
+// ---------- rendering ----------
+function render() {
+  const name = getName();
+  $('nameBtn').textContent = name ? `👤 ${name}` : 'Set name';
+  const today = localDate(new Date());
+  const t = load().filter(e => localDate(new Date(e.time)) === today);
+  const total = t.reduce((s, e) => s + e.count, 0);
+  $('today').textContent = `Today: ${total} sneeze${total === 1 ? '' : 's'} (${t.length} tap${t.length === 1 ? '' : 's'})`;
+  if ($('history').open) renderHistory();
+}
+
+function renderHistory() {
+  const es = load();
+  const total = es.reduce((s, e) => s + e.count, 0);
+  $('histSummary').textContent = `${es.length} entries, ${total} sneezes total. Newest first.`;
+  const ul = $('histList'); ul.innerHTML = '';
+  es.slice().reverse().forEach(e => {
+    const li = document.createElement('li');
+    const loc = e.lat != null ? `📍 ±${e.acc} m` : (e.locErr ? `no location (${e.locErr})` : 'locating…');
+    li.innerHTML = `<div class="n" style="background:${COLORS[e.count]}">${e.count}</div>
+      <div class="meta">${fmtDay(e.time)}, ${fmtTime(e.time)}<small></small></div>
+      <button class="del" aria-label="Delete">✕</button>`;
+    li.querySelector('small').textContent = loc + (e.person ? ` · ${e.person}` : '');
+    li.querySelector('.del').onclick = () => {
+      if (!confirm(`Delete the ${e.count} at ${fmtDay(e.time)} ${fmtTime(e.time)}?`)) return;
+      save(load().filter(x => x.id !== e.id)); render();
+    };
+    ul.appendChild(li);
+  });
+  if (!es.length) ul.innerHTML = '<li style="color:var(--muted)">No entries yet.</li>';
+}
+
+// ---------- export ----------
+function toCSV(es) {
+  const cols = ['person', 'count', 'local_time', 'utc_time', 'tz_offset_min', 'latitude', 'longitude', 'accuracy_m', 'location_error'];
+  const esc = v => { v = v == null ? '' : String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+  const rows = es.map(e => [e.person, e.count, localStamp(e), e.time, e.tz, e.lat, e.lon, e.acc, e.locErr].map(esc).join(','));
+  return [cols.join(','), ...rows].join('\n') + '\n';
+}
+
+async function exportCSV() {
+  const es = load();
+  if (!es.length) return alert('Nothing to export yet.');
+  const slug = getName().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const filename = `sneezes-${slug || 'data'}-${localDate(new Date())}.csv`;
+  const file = new File([toCSV(es)], filename, { type: 'text/csv' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: filename }); return; }
+    catch (err) { if (err.name === 'AbortError') return; }
+  }
+  // Fallback (desktop browsers etc.): plain download
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+
+// ---------- wiring ----------
+document.querySelectorAll('.num').forEach(b => b.addEventListener('click', () => record(+b.dataset.n)));
+$('exportBtn').onclick = exportCSV;
+$('historyBtn').onclick = () => { $('history').showModal(); renderHistory(); };
+$('closeBtn').onclick = () => $('history').close();
+$('clearBtn').onclick = () => {
+  const n = load().length;
+  if (!n) return;
+  if (!confirm(`Delete ALL ${n} entries? Export first if you need them.`)) return;
+  if (!confirm('Really delete everything? This cannot be undone.')) return;
+  save([]); render();
+};
+$('nameBtn').onclick = () => {
+  const v = prompt('Your name (added to each entry so exports from different phones can be combined):', getName());
+  if (v !== null) { localStorage.setItem(NAME_KEY, v.trim()); render(); }
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+
+render();
+if (!getName()) setTimeout(() => $('nameBtn').click(), 300);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
