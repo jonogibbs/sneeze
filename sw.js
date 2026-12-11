@@ -1,11 +1,12 @@
-// Offline support. Serves the cached app instantly and refreshes the cache in the
-// background, so a new version shows up on the launch after you deploy it.
-// Bump CACHE if you ever need to force-clear old files.
-const CACHE = 'sneeze-v2';
+// Offline support. Network-first: when online you always get the latest files
+// (bypassing GitHub Pages' 10-minute HTTP cache); offline, or if the network takes
+// more than 3 seconds, the cached copy is used instead.
+const CACHE = 'sneeze-v3';
 const ASSETS = ['./', 'index.html', 'manifest.json', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
+  e.waitUntil(caches.open(CACHE).then(c =>
+    c.addAll(ASSETS.map(u => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -16,15 +17,19 @@ self.addEventListener('activate', e => {
 });
 
 self.addEventListener('fetch', e => {
-  // Only cache our own files; let place-name lookups go straight to the network.
+  // Only handle our own files; place-name lookups go straight to the network.
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
-  e.respondWith(caches.open(CACHE).then(async cache => {
-    const cached = await cache.match(e.request, { ignoreSearch: true });
-    const network = fetch(e.request).then(res => {
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const res = await Promise.race([
+        fetch(e.request, { cache: 'no-cache' }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000)),
+      ]);
       if (res.ok) cache.put(e.request, res.clone());
       return res;
-    }).catch(() => cached);
-    if (cached) { e.waitUntil(network); return cached; }
-    return network;
-  }));
+    } catch {
+      return (await cache.match(e.request, { ignoreSearch: true })) || Response.error();
+    }
+  })());
 });
