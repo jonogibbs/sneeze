@@ -76,10 +76,6 @@
     <button id="exportBtn">Export CSV</button>
   </footer>
   <div id="confirm"><div class="big"></div><div class="label"></div></div>
-  <!-- Hidden iOS switch: toggling it makes iPhones (iOS 18+) give a haptic tick. See haptic(). -->
-  <label id="hapticLabel" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0">
-    <input type="checkbox" switch tabindex="-1">
-  </label>
 
   <dialog id="history">
     <div class="wrap">
@@ -122,8 +118,19 @@ const fmtDay = iso => new Date(iso).toLocaleDateString([], { weekday:'short', mo
 // Android/Chrome support navigator.vibrate. iPhone Safari doesn't, but flipping a
 // native <input switch> produces a system haptic tick (iOS 18+). Must run inside the tap handler.
 function haptic() {
-  if (navigator.vibrate && navigator.vibrate(40)) return;
-  $('hapticLabel').click();
+  try { if (navigator.vibrate) navigator.vibrate(40); } catch {}
+  try {
+    const label = document.createElement('label');
+    label.ariaHidden = 'true';
+    label.style.display = 'none';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('switch', '');
+    label.appendChild(input);
+    document.head.appendChild(label);
+    label.click();
+    label.remove();
+  } catch {}
 }
 
 // ---------- recording ----------
