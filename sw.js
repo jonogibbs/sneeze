@@ -1,7 +1,7 @@
 // Offline support. Network-first: when online you always get the latest files
 // (bypassing GitHub Pages' 10-minute HTTP cache); offline, or if the network takes
 // more than 3 seconds, the cached copy is used instead.
-const CACHE = 'sneeze-v3';
+const CACHE = 'sneeze-v4';
 const ASSETS = ['./', 'index.html', 'manifest.json', 'icon-180.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
